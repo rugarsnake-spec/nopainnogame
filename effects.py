@@ -1,7 +1,6 @@
 import random
 import pygame
 
-
 class FloatingDamage:
 
     def __init__(self, x, y, amount, is_heavy=False):
@@ -29,7 +28,6 @@ class FloatingDamage:
         screen.blit(shadow, (int(self.x) + 2, int(self.y) + 2))
         screen.blit(surf, (int(self.x), int(self.y)))
 
-
 class ShockwaveEffect:
 
     def __init__(self, x, y):
@@ -49,9 +47,8 @@ class ShockwaveEffect:
         ry = int(12 + progress * 42)
         alpha = int(220 * (1.0 - progress))
         surf = pygame.Surface((rx * 2 + 10, ry * 2 + 10), pygame.SRCALPHA)
-        pygame.draw.ellipse(surf, (255, 220, 75, alpha), (5, 5, rx * 2, ry * 2), 4)
+        pygame.draw.ellipse(surf, (60, 255, 120, alpha), (5, 5, rx * 2, ry * 2), 4)
         screen.blit(surf, (self.x - rx - 5 + off_x, self.y - ry - 5 + off_y))
-
 
 class ComboCounter:
 

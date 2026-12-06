@@ -23,6 +23,8 @@ class Fighter(pygame.sprite.Sprite):
         self.pos_y = float(y)
         self.vel_x = 0.0
         self.speed = 235.0 if is_player else 145.0
+        self.run_speed = 385.0 if is_player else 240.0
+        self.is_running = False
 
         self.jump_z = 0.0
         self.vel_z = 0.0
@@ -34,6 +36,15 @@ class Fighter(pygame.sprite.Sprite):
         self.super_meter = 100 if is_player else 0
         self.max_super = 100
 
+        # Полоска блока (выносливость защиты)
+        self.max_block = 100.0
+        self.block_meter = 100.0
+        self.is_blocking = False
+        self.guard_broken = False
+        self.block_flash_timer = 0.0
+
+        self.bonus_points = 3
+
         self.total_damage_dealt = 0
         self.supers_used = 0
 
@@ -42,13 +53,14 @@ class Fighter(pygame.sprite.Sprite):
         self.charge_timer = 0.0
         self.is_charging = False
 
+        self.juggle_hits = 0
+        self.max_juggle_hits = 4
+
         self.afterimages = []
         self.afterimage_timer = 0.0
         self.just_landed_super = False
 
         self.stagger_hits = 0
-        self.juggle_hits = 0
-        self.max_juggle_hits = 4
         self.invuln_timer = 0.0
 
         self.image = self._get_frame()
@@ -67,14 +79,75 @@ class Fighter(pygame.sprite.Sprite):
             self.anim_timer = 0.0
             self.hit_registered_this_swing = False
 
+    def set_blocking(self, active):
+        if self.guard_broken or self.jump_z > 0 or self.hp <= 0:
+            self.is_blocking = False
+            if self.state == "block":
+                self.set_state("idle")
+            return
+
+        if active and self.block_meter > 5.0 and self.state in ("idle", "walk", "run", "block"):
+            self.is_blocking = True
+            self.is_running = False
+            self.set_state("block")
+        else:
+            self.is_blocking = False
+            if self.state == "block":
+                self.set_state("idle")
+
     def add_super(self, amount, audio=None):
         was_ready = self.super_meter >= self.max_super
         self.super_meter = min(self.max_super, self.super_meter + amount)
         if not was_ready and self.super_meter >= self.max_super and audio:
             audio.play("super_ready")
 
+    def trigger_jump(self, audio=None):
+        if self.jump_z > 0 or self.hp <= 0 or self.is_blocking:
+            return
+        if self.state in ("idle", "walk", "run"):
+            was_running = self.is_running
+            self.is_running = False
+            self.set_state("jump")
+            self.jump_z = 2.0
+            self.vel_z = 600.0
+            if was_running:
+                self.vel_x = 180.0 if self.facing_right else -180.0
+            if audio:
+                audio.play("jump")
+
     def trigger_attack(self, kind, audio):
-        if self.state in ("hurt", "knockdown", "launched", "slam", "super", "belly", "high_super", "uppercut"):
+        if self.is_blocking:
+            return
+        if self.state in (
+            "hurt",
+            "knockdown",
+            "launched",
+            "slam",
+            "super",
+            "belly",
+            "high_super",
+            "uppercut",
+            "block",
+        ):
+            return
+
+        # Атака с разбега (Running Dropkick)
+        if self.is_running and kind in ("punch", "belly"):
+            self.is_running = False
+            self.set_state("belly")
+            self.jump_z = 2.0
+            self.vel_z = 480.0
+            self.vel_x = 420.0 if self.facing_right else -420.0
+            audio.play("jump")
+            return
+
+        self.is_running = False
+
+        if self.state == "jump":
+            if kind in ("punch", "belly"):
+                self.set_state("belly")
+                self.vel_x = 320.0 if self.facing_right else -320.0
+                audio.play("whoosh")
             return
 
         if kind == "punch":
@@ -87,10 +160,8 @@ class Fighter(pygame.sprite.Sprite):
 
         elif kind == "uppercut":
             self.queued_next_hit = False
-            self.is_charging = False
-            self.charge_timer = 0.0
             self.set_state("uppercut")
-            self.vel_x = 45.0 if self.facing_right else -45.0
+            self.vel_x = 105.0 if self.facing_right else -105.0
             audio.play("whoosh")
 
         elif kind == "slam":
@@ -127,74 +198,107 @@ class Fighter(pygame.sprite.Sprite):
         cx = int(self.pos_x)
         cy = int(self.pos_y - self.jump_z)
 
-        if self.state == "punch1" and 1 <= self.frame_idx <= 2:
-            box = pygame.Rect(cx + (15 if dir_sign > 0 else -85), cy - 135, 70, 90)
-            return box, 12, False, False
+        if self.state == "punch1" and 1 <= self.frame_idx <= 3:
+            box = pygame.Rect(cx + (15 if dir_sign > 0 else -90), cy - 110, 75, 75)
+            return box, 12, False, False, False
 
-        if self.state == "punch2" and 1 <= self.frame_idx <= 2:
-            box = pygame.Rect(cx + (15 if dir_sign > 0 else -95), cy - 135, 80, 90)
-            return box, 16, False, False
+        if self.state == "punch2" and 1 <= self.frame_idx <= 3:
+            box = pygame.Rect(cx + (15 if dir_sign > 0 else -100), cy - 110, 85, 75)
+            return box, 16, False, False, False
 
-        if self.state == "punch3" and 1 <= self.frame_idx <= 3:
-            box = pygame.Rect(cx + (10 if dir_sign > 0 else -105), cy - 150, 95, 110)
-            return box, 25, True, True
+        if self.state == "punch3" and 2 <= self.frame_idx <= 5:
+            box = pygame.Rect(cx + (10 if dir_sign > 0 else -115), cy - 120, 105, 85)
+            return box, 25, True, True, False
 
-        if self.state == "uppercut" and 2 <= self.frame_idx <= 4:
-            box = pygame.Rect(cx + (10 if dir_sign > 0 else -100), cy - 155, 90, 120)
-            return box, 28, True, True
+        if self.state == "uppercut" and 2 <= self.frame_idx <= 5:
+            box = pygame.Rect(cx + (10 if dir_sign > 0 else -105), cy - 135, 95, 100)
+            return box, 28, True, True, True
 
-        if self.state == "slam" and 3 <= self.frame_idx <= 5:
-            box = pygame.Rect(cx - 95, cy - 85, 190, 85)
-            return box, 26, True, True
+        if self.state == "slam" and 2 <= self.frame_idx <= 6:
+            box = pygame.Rect(cx - 105, cy - 85, 210, 85)
+            return box, 26, True, True, False
 
         if self.state == "high_super" and 1 <= self.frame_idx <= 6:
-            box = pygame.Rect(cx - 75, cy - 110, 150, 110)
-            return box, 46, True, True
+            box = pygame.Rect(cx - 80, cy - 105, 160, 105)
+            return box, 46, True, True, False
 
         if self.state == "belly" and 1 <= self.frame_idx <= 6:
-            box = pygame.Rect(cx + (-30 if dir_sign > 0 else -95), cy - 95, 125, 90)
-            return box, 28, True, True
+            box = pygame.Rect(cx + (-30 if dir_sign > 0 else -100), cy - 85, 130, 80)
+            return box, 28, True, True, False
 
         return None
 
-    def take_hit(self, damage, force_knockdown, attacker_x, audio, is_launch=False):
+    def take_hit(self, damage, force_knockdown, attacker_x, audio, launch=False):
         if self.invuln_timer > 0 or self.state == "knockdown":
-            return False
+            return None
 
+        knock_dir = 1 if self.pos_x >= attacker_x else -1
+
+        # Проверка активного блока (когда удар спереди и персонаж на земле)
+        facing_attacker = (self.facing_right and attacker_x >= self.pos_x) or (
+            not self.facing_right and attacker_x <= self.pos_x
+        )
+        if self.is_blocking and self.jump_z == 0 and facing_attacker:
+            block_cost = damage * 1.45
+            self.block_meter = max(0.0, self.block_meter - block_cost)
+            chip_dmg = max(1, int(damage * 0.2))
+            self.hp = max(0, self.hp - chip_dmg)
+            self.block_flash_timer = 0.16
+            self.vel_x = knock_dir * 75.0
+
+            if self.block_meter <= 0.0 and self.hp > 0:
+                self.is_blocking = False
+                self.guard_broken = True
+                self.set_state("hurt")
+                self.vel_x = knock_dir * 185.0
+                audio.play("guard_break")
+                return ("guard_break", chip_dmg)
+
+            audio.play("block")
+            if self.hp == 0:
+                self.is_blocking = False
+                self.set_state("knockdown")
+                self.vel_x = knock_dir * 230.0
+                return ("hit", chip_dmg)
+            return ("blocked", chip_dmg)
+
+        self.is_blocking = False
+        self.is_running = False
         self.hp = max(0, self.hp - damage)
         self.is_charging = False
         self.charge_timer = 0.0
-        knock_dir = 1 if self.pos_x >= attacker_x else -1
 
-        if self.state == "launched" and self.jump_z > 8 and self.hp > 0:
+        if (self.state == "launched" or self.jump_z > 10) and self.hp > 0:
             self.juggle_hits += 1
             if self.juggle_hits <= self.max_juggle_hits:
-                self.vel_z = 450.0 if is_launch else 290.0
-                self.vel_x = knock_dir * 75.0
+                self.set_state("launched")
                 self.frame_idx = 3
-                self.anim_timer = 0.0
+                self.vel_z = 450.0 if launch else 310.0
+                self.vel_x = knock_dir * 115.0
                 audio.play("hurt")
-                return True
+                return ("hit", damage)
             else:
                 self.juggle_hits = 0
-                self.stagger_hits = 0
-                self.set_state("knockdown")
+                self.set_state("launched")
+                self.frame_idx = 4
+                self.vel_z = 160.0
                 self.vel_x = knock_dir * 260.0
-                self.invuln_timer = 0.85
+                self.invuln_timer = 0.75
                 audio.play("knockdown")
-                return True
+                return ("hit", damage)
 
-        if is_launch:
+        if launch and self.hp > 0:
             self.stagger_hits = 0
             self.juggle_hits = 0
             self.set_state("launched")
-            self.jump_z = max(self.jump_z, 8.0)
+            self.jump_z = 6.0
             self.vel_z = 730.0
             self.vel_x = knock_dir * 135.0
             audio.play("knockdown")
-            return True
+            return ("hit", damage)
 
         self.stagger_hits += 1
+
         if force_knockdown or self.stagger_hits >= 3 or self.hp == 0:
             self.stagger_hits = 0
             self.juggle_hits = 0
@@ -207,13 +311,23 @@ class Fighter(pygame.sprite.Sprite):
             self.vel_x = knock_dir * 95.0
             audio.play("hurt")
 
-        return True
+        return ("hit", damage)
 
     def update_physics_and_anim(self, dt, audio):
         self.just_landed_super = False
 
         if self.invuln_timer > 0:
             self.invuln_timer = max(0.0, self.invuln_timer - dt)
+
+        if self.block_flash_timer > 0:
+            self.block_flash_timer = max(0.0, self.block_flash_timer - dt)
+
+        # Восстановление полоски блока, когда блок не удерживается
+        if not self.is_blocking and self.block_meter < self.max_block:
+            regen_rate = 18.0 if self.guard_broken else 24.0
+            self.block_meter = min(self.max_block, self.block_meter + regen_rate * dt)
+            if self.guard_broken and self.block_meter >= 45.0:
+                self.guard_broken = False
 
         if self.jump_z > 0 or self.vel_z != 0:
             self.jump_z += self.vel_z * dt
@@ -228,10 +342,15 @@ class Fighter(pygame.sprite.Sprite):
                     audio.play("slam")
                 elif self.state == "belly":
                     audio.play("slam")
+                elif self.state == "jump":
+                    self.set_state("idle")
                 elif self.state == "launched":
                     self.juggle_hits = 0
-                    self.invuln_timer = 0.65
-                    audio.play("slam")
+                    self.invuln_timer = 0.75
+                    bank = self.anims_right if self.facing_right else self.anims_left
+                    frames = bank.get("launched", bank["idle"])
+                    self.frame_idx = max(0, len(frames) - 3)
+                    audio.play("knockdown")
 
         if abs(self.vel_x) > 1.0:
             self.pos_x += self.vel_x * dt
@@ -256,16 +375,19 @@ class Fighter(pygame.sprite.Sprite):
                 self.afterimages.append([aura, self.rect.x, self.rect.y, 0.22])
 
         frame_durations = {
-            "idle": 0.16,
+            "idle": 0.14,
             "walk": 0.09,
-            "punch1": 0.06,
-            "punch2": 0.06,
-            "punch3": 0.075,
+            "run": 0.06,
+            "jump": 0.08,
+            "block": 0.06,
+            "punch1": 0.055,
+            "punch2": 0.055,
+            "punch3": 0.065,
             "uppercut": 0.055,
-            "slam": 0.085,
+            "slam": 0.075,
             "super": 0.075,
-            "high_super": 0.095,
-            "belly": 0.085,
+            "high_super": 0.085,
+            "belly": 0.08,
             "hurt": 0.07,
             "knockdown": 0.11,
             "launched": 0.09,
@@ -280,11 +402,27 @@ class Fighter(pygame.sprite.Sprite):
             self.anim_timer = 0.0
             self.frame_idx += 1
 
-            if self.state == "uppercut" and self.frame_idx == 2:
-                self.jump_z = max(self.jump_z, 4.0)
+            if self.state == "block" and self.is_blocking:
+                if self.frame_idx >= len(frames):
+                    self.frame_idx = len(frames) - 1
+
+            if (
+                self.state == "uppercut"
+                and self.frame_idx == 2
+                and self.jump_z == 0
+            ):
+                self.jump_z = 2.0
                 self.vel_z = 360.0
                 self.vel_x = 145.0 if self.facing_right else -145.0
                 audio.play("jump")
+
+            if self.state == "jump" and self.jump_z > 10:
+                if self.vel_z > 120:
+                    self.frame_idx = min(2, len(frames) - 1)
+                elif self.vel_z > -120:
+                    self.frame_idx = min(3, len(frames) - 1)
+                else:
+                    self.frame_idx = min(4, len(frames) - 1)
 
             if self.state in ("high_super", "belly") and self.jump_z > 12:
                 max_air_idx = max(1, len(frames) - 3)
@@ -292,18 +430,24 @@ class Fighter(pygame.sprite.Sprite):
                     self.frame_idx = max_air_idx
 
             if self.state == "launched" and self.jump_z > 10:
-                air_hold_idx = min(4, len(frames) - 1)
-                if self.frame_idx > air_hold_idx:
-                    self.frame_idx = air_hold_idx
+                air_idx = min(4, max(1, len(frames) - 4))
+                if self.frame_idx > air_idx:
+                    self.frame_idx = air_idx
 
             if self.state == "walk" and self.frame_idx in (2, 6):
+                audio.play("step")
+            elif self.state == "run" and self.frame_idx in (1, 3, 5):
                 audio.play("step")
             elif self.state == "slam" and self.frame_idx == 4:
                 audio.play("slam")
 
             if self.frame_idx >= len(frames):
-                if self.state == "walk":
-                    self.frame_idx = 1 if len(frames) > 1 else 0
+                if self.state == "block":
+                    self.frame_idx = len(frames) - 1 if self.is_blocking else 0
+                    if not self.is_blocking:
+                        self.set_state("idle")
+                elif self.state in ("walk", "run"):
+                    self.frame_idx = 0
                 elif self.state == "punch1" and self.queued_next_hit:
                     self.queued_next_hit = False
                     self.set_state("punch2")
